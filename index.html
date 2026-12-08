@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Pusteblume – p5.js</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #4FB6F5;
+      touch-action: manipulation;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    canvas {
+      display: block;
+    }
+    #hint {
+      position: fixed;
+      left: 12px;
+      bottom: 12px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: rgba(18, 18, 18, 0.35);
+      color: #ffffff;
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 13px;
+      pointer-events: none;
+    }
+    #motion-btn {
+      position: fixed;
+      right: 12px;
+      bottom: 12px;
+      padding: 7px 12px;
+      border: none;
+      border-radius: 8px;
+      background: rgba(18, 18, 18, 0.55);
+      color: #ffffff;
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 13px;
+      cursor: pointer;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="hint">3× Tippen/Klicken oder Schütteln zum Pusten</div>
+  <button id="motion-btn" type="button">Sensor aktivieren</button>
+
+  <script>
+    let blume;
+    let sensorAktiv = false;
+    let shakeTime = 0;
+
+    let rndSeq = [];
+    let xBlume;
+    let yBlume;
+    let grBlume;
+    let faBlume;
+    let faBg;
+
+    let k = 0;
+    let t = 0;
+    let wFaktor = 0;
+    let schirmchenSumme = 0;
+    let dauer = 100;
+    let neustart = 0;
+    let puff = false;
+
+    // Dreifach-Klick / Dreifach-Tap
+    let tapTimes = [];
+    const tripleTapWindowMs = 650;
+
+    function setup() {
+      createCanvas(windowWidth, windowHeight);
+      frameRate(24);
+
+      faBlume = color(200);
+      faBg = color('#4FB6F5');
+      layoutBlume();
+      initBlumeUndSequenz();
+
+      neustart = millis() + dauer;
+      setupMotionSensor();
+    }
+
+    function windowResized() {
+      resizeCanvas(windowWidth, windowHeight);
+      layoutBlume();
+    }
+
+    function layoutBlume() {
+      xBlume = floor(width / 2);
+      yBlume = floor(height / 2);
+      grBlume = min(width, height) * 0.5;
+    }
+
+    function initBlumeUndSequenz() {
+      blume = new Pusteblume(0, 0, grBlume);
+      blume.farbeSetzen(faBlume);
+
+      rndSeq = [];
+      for (let i = 0; i < blume.samen; i++) {
+        rndSeq.push(i);
+      }
+      rndSeq = shuffle(rndSeq);
+    }
+
+    function draw() {
+      background(faBg);
+
+      blumeZeichnen();
+      driften();
+      blumenbasisZeichnen();
+
+      if (puff) {
+        explode();
+      }
+
+      if (schirmchenSumme < 0) {
+        neuStarten();
+      }
+    }
+
+    function blumeZeichnen() {
+      if (wFaktor < 1) {
+        wFaktor = min(1, wFaktor + 0.01);
+      }
+
+      push();
+      translate(xBlume, yBlume);
+      scale(wFaktor);
+      blume.zeichnen();
+      pop();
+    }
+
+    function driften() {
+      schirmchenSumme = 0;
+
+      for (let i = 0; i < t; i++) {
+        k = rndSeq[i];
+        const s = blume.schirmchen[k];
+
+        s.driften();
+
+        if (s.groesse > 0) {
+          s.groesse -= 0.2;
+        }
+
+        s.drift.add(random(-1, 2), -random(-1, 2));
+
+        if (s.drift.mag() > 10) {
+          s.drift.mult(0.8);
+        }
+
+        if (abs(s.winkel) < TWO_PI) {
+          s.winkel = s.winkel * 1.01;
+          if (s.winkel < PI) {
+            s.winkel *= 0.96;
+          }
+        }
+
+        schirmchenSumme += s.groesse;
+      }
+    }
+
+    function blumenbasisZeichnen() {
+      stroke(faBlume);
+      fill(faBlume);
+      ellipse(xBlume, yBlume, 2 * blume.basisGroesse, 2 * blume.basisGroesse);
+    }
+
+    function explode() {
+      while (t < blume.samen) {
+        k = rndSeq[t];
+        const s = blume.schirmchen[k];
+
+        s.pos.add(xBlume, yBlume);
+        s.drift.x = random(2, 5) * sin(s.winkel);
+        s.drift.y = -random(2, 5) * cos(s.winkel);
+        s.pendeln = random(-5, 5);
+
+        t++;
+      }
+    }
+
+    function triggerPuff() {
+      if (!puff) {
+        puff = true;
+        t = 0;
+        neustart = millis() + dauer;
+        sensorStoppen();
+      }
+    }
+
+    function neuStarten() {
+      t = 0;
+      wFaktor = 0;
+      schirmchenSumme = 0;
+      puff = false;
+      neustart = millis() + dauer;
+
+      initBlumeUndSequenz();
+      sensorStarten();
+    }
+
+    function mousePressed() {
+      const now = millis();
+      tapTimes = tapTimes.filter((ts) => now - ts <= tripleTapWindowMs);
+      tapTimes.push(now);
+
+      if (tapTimes.length >= 3) {
+        tapTimes = [];
+        triggerPuff();
+      }
+    }
+
+    // --- Beschleunigungssensor (Browser DeviceMotionEvent) ---
+    function setupMotionSensor() {
+  if (typeof DeviceMotionEvent === 'undefined') return;
+
+  if (typeof DeviceMotionEvent.requestPermission === 'function') {
+    // Auf iOS nur aufrufen, falls du eine Geste/Aktion nutzen willst;
+    // ohne Geste wird hier meist 'denied' oder gar nichts geliefert.
+    return;
+  }
+
+  window.addEventListener('devicemotion', handleMotionEvent);
+  sensorStarten();
+}
+
+
+    function sensorStarten() {
+      sensorAktiv = true;
+    }
+
+    function sensorStoppen() {
+      sensorAktiv = false;
+    }
+
+    function handleMotionEvent(event) {
+      if (!sensorAktiv) return;
+
+      const now = millis();
+      if (now - shakeTime <= 250) return;
+
+      const acc = event.accelerationIncludingGravity;
+      if (!acc || acc.x === null || acc.y === null || acc.z === null) return;
+
+      const mag = Math.hypot(acc.x, acc.y, acc.z);
+      // ~2 * 9.81 m/s² wie SensorManager.GRAVITY_EARTH * 2
+      if (mag > 19.62) {
+        shakeTime = now;
+        triggerPuff();
+      }
+    }
+
+    // --- Klasse Pusteblume ---
+    class Pusteblume {
+      constructor(tempX, tempY, tempGroesse) {
+        this.pos = createVector(tempX, tempY);
+        this.groesse = tempGroesse;
+        this.samenGroesse = this.groesse / 3;
+        this.basisGroesse = this.groesse / 6;
+        this.farbe = color(255);
+        this.samen = 100;
+        this.schirmchen = new Array(this.samen);
+        this.blumeDefinieren();
+      }
+
+      blumeDefinieren() {
+        for (let i = 0; i < this.samen; i++) {
+          const gamma = (TWO_PI / this.samen) * i;
+          const x = this.basisGroesse * cos(gamma);
+          const y = this.basisGroesse * sin(gamma);
+
+          this.schirmchen[i] = new Haarflieger(
+            x,
+            y,
+            random(this.samenGroesse * 0.6, this.samenGroesse)
+          );
+          this.schirmchen[i].winkel =
+            random(HALF_PI + gamma - 0.3, HALF_PI + gamma + 0.3) % TWO_PI;
+          this.schirmchen[i].farbe = this.farbe;
+        }
+      }
+
+      zeichnen() {
+        push();
+        translate(this.pos.x, this.pos.y);
+
+        for (let i = 0; i < this.samen; i++) {
+          if (this.schirmchen[i].drift.mag() === 0) {
+            this.schirmchen[i].zeichnen();
+          }
+        }
+
+        stroke(this.farbe);
+        fill(this.farbe);
+        ellipse(0, 0, 2 * this.basisGroesse, 2 * this.basisGroesse);
+        pop();
+      }
+
+      farbeSetzen(tempFarbe) {
+        this.farbe = tempFarbe;
+        for (let i = 0; i < this.samen; i++) {
+          this.schirmchen[i].farbe = this.farbe;
+        }
+      }
+    }
+
+    // --- Klasse Haarflieger ---
+    class Haarflieger {
+      constructor(tempX, tempY, tempGroesse) {
+        this.pos = createVector(tempX, tempY);
+        this.groesse = tempGroesse;
+        this.winkel = 0;
+        this.farbe = color(255);
+
+        this.pendeln = 0;
+        this.beta = 0;
+        this.a0 = this.groesse / 10;
+        this.a = 0;
+        this.t = random(100);
+
+        this.drift = createVector(0, 0);
+        this.wrap = true;
+      }
+
+      zeichnen() {
+        this.a = this.a0 * sin(this.pendeln * this.t);
+        this.beta = asin(constrain(this.a / this.groesse, -1, 1));
+        this.t += 0.1;
+
+        push();
+        translate(
+          this.pos.x + ((160 * this.groesse) / 200) * cos(this.winkel - HALF_PI),
+          this.pos.y + ((160 * this.groesse) / 200) * sin(this.winkel - HALF_PI)
+        );
+        rotate(this.winkel + this.beta);
+        scale(this.groesse / 200);
+
+        this.haarfliegerZeichnen();
+        pop();
+      }
+
+      driften() {
+        this.pos.add(this.drift);
+
+        if (this.wrap) {
+          if (this.pos.x > width + this.groesse * 0.34) {
+            this.pos.x = -this.groesse * 0.34;
+          } else if (this.pos.x < -this.groesse * 0.34) {
+            this.pos.x = width + this.groesse * 0.34;
+          }
+
+          if (this.pos.y > height + this.groesse) {
+            this.pos.y = height - this.groesse;
+          } else if (this.pos.y < 0) {
+            this.pos.y = height + this.groesse;
+          }
+        }
+
+        this.zeichnen();
+      }
+
+      haarfliegerZeichnen() {
+        strokeCap(ROUND);
+
+        noStroke();
+        fill(this.farbe);
+        ellipse(-21, -36, 6, 6);
+        ellipse(20, -34, 6, 6);
+        ellipse(-28, -31, 5, 5);
+        ellipse(26, -28, 5, 5);
+        ellipse(-40, -22, 7, 7);
+        ellipse(40, -21, 6, 6);
+        ellipse(-55, -24, 8, 8);
+        ellipse(56, -23, 7, 7);
+
+        noFill();
+        strokeWeight(2);
+        stroke(this.farbe);
+        bezier(-21, -36, -10, 10, 8, 10, 20, -34);
+        bezier(-28, -31, -10, 9, 5, 9, 26, -28);
+        bezier(-40, -22, -15, 6, 10, 6, 40, -21);
+        bezier(-55, -24, -15, 7, 15, 7, 56, -23);
+
+        strokeWeight(4);
+        bezier(0, 160, 4, 110, 4, 50, -1, -15);
+
+        strokeWeight(8);
+        line(0, 160, 2, 125);
+      }
+    }
+  </script>
+</body>
+</html>
